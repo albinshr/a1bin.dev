@@ -18,7 +18,7 @@
 //     totals: { visits, visitors, runs, players, chats },
 //     days: [{ d: "YYYY-MM-DD", visits, runs, chats, deaths: {why: n} },
 //            …last 30, oldest first],
-//     deaths: { "wiped out": n, … } — all-time run endings,
+//     deaths: { "wiped out": n, … } — all-time run endings, impact deaths merged,
 //     experiments: { <id>: { <arm>: count, … } } — live a/b assignments }
 //
 // POST also accepts { event: "assign", exp, arm } — one browser's draw in
@@ -62,6 +62,18 @@ const CAUSES = new Set([
 const dayKey = (d) => `metrics:day:${d}`;
 const expKey = (id) => `metrics:exp:${id}`;
 const num = (h, k) => Number(h?.[k] ?? 0) || 0;
+// Impact deaths changed names as the collision model got simpler. Keep
+// one public bucket so the dashboard doesn't split the same kind of run.
+const canonicalCause = (why) => (why === "head-first slam" ? "wiped out" : why);
+const deathMix = (obj, prefix = "") => {
+  const out = {};
+  for (const [k, v] of Object.entries(obj ?? {})) {
+    if (prefix && !k.startsWith(prefix)) continue;
+    const why = canonicalCause(prefix ? k.slice(prefix.length) : k);
+    out[why] = (out[why] ?? 0) + (Number(v) || 0);
+  }
+  return out;
+};
 
 // last N UTC date strings, oldest first
 const lastDays = () => {
@@ -109,13 +121,9 @@ export default async function handler(req, res) {
           chats: num(rows[i], "chats"),
           term: num(rows[i], "term"),
           resume: num(rows[i], "resume"),
-          deaths: Object.fromEntries(
-            Object.entries(rows[i] ?? {})
-              .filter(([k]) => k.startsWith("d:"))
-              .map(([k, v]) => [k.slice(2), Number(v) || 0])
-          ),
+          deaths: deathMix(rows[i], "d:"),
         })),
-        deaths: deaths ?? {},
+        deaths: deathMix(deaths),
         experiments: Object.fromEntries(
           EXPERIMENTS.map((e, i) => [e.id, expRows[i] ?? {}])
         ),
@@ -181,9 +189,10 @@ export default async function handler(req, res) {
       // a run's death cause — totals hash plus a per-day field so the
       // dashboard can see whether the mix shifts after tuning changes
       if (event === "run" && CAUSES.has(why)) {
+        const cause = canonicalCause(why);
         writes.push(
-          redis.hincrby(DEATHS, why, 1),
-          redis.hincrby(day, `d:${why}`, 1)
+          redis.hincrby(DEATHS, cause, 1),
+          redis.hincrby(day, `d:${cause}`, 1)
         );
       }
       // visitor uuid → uniques HLL; a malformed id just skips the PFADD

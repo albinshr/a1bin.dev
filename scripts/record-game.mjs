@@ -25,7 +25,7 @@ const arg = (n, d) => {
 const SECS = Number(arg("--seconds", 20));
 const TAKES = Number(arg("--takes", 4));
 const OUT = arg("--out", "public/snowboard-game.mp4");
-const PAGE = "snowboard/game";
+const PAGE = "snowboard/game?tutorial=0";
 const PORT = 5199;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

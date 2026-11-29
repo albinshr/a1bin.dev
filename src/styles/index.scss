@@ -879,6 +879,37 @@ body.is-resizing-y {
     pointer-events: none;
     background-image: radial-gradient(var(--border) 0.6px, transparent 0.6px);
     background-size: 4px 4px;
+
+    @media (max-width: 860px) {
+      opacity: 0.25;
+    }
+  }
+
+  // Small sound control — parked in the sky corner, quiet until needed.
+  // Pointer-down is stopped in the component so it never dives.
+  &__controls {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    display: flex;
+    gap: 0.45em;
+    z-index: 1;
+  }
+
+  &__sound {
+    font-family: t.$font-doc;
+    font-size: 11px;
+    color: var(--ink-dim);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    padding: 0.18em 0.55em;
+    cursor: pointer;
+    opacity: 0.82;
+
+    &:hover {
+      color: var(--accent);
+      border-color: var(--accent);
+    }
   }
 
   // Touch name prompt — canvas can't take keystrokes on mobile, so the

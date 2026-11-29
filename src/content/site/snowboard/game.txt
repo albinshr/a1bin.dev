@@ -3,11 +3,20 @@
 this file runs instead of rendering. open it in the editor.
 
 hold SPACE — or press the snow — to drop into a downhill and build
-speed. release to float. land on the downslopes, launch off the crests.
-ride until you wipe out — restart starts a new run.
+speed. let go at the bottom to carry max speed into the launch. in the
+air, double-tap fast for a backflip worth +2s. land on the downslopes,
+launch off the crests. only a head hit, a stall, or running out of
+daylight ends the run — restart starts a new run.
+
+chain three clean downslopes and fever starts: higher top speed, a
+bright trail, and bonus daylight on clean landings. keep chaining
+perfect slides to stay in it. clouds sit high above the snow — touch
+one for +1s and a little lift.
 
 the sun sets as you go. grab the ringed dots to buy daylight back —
 clean slides and long flights buy it too. ride well and it never ends.
 the hills never end — stacked sines all the way down.
-your best runs land in the board file.
+
+every restart rolls a new mountain. your best runs land in the
+all-time board file.
 the rest of the site is in the readme.

@@ -144,7 +144,7 @@ ${body}
 
 ## Elsewhere
 
-- [GitHub](https://github.com/Albisourous): code
+- [GitHub](https://github.com/Albinshr): code
 - [LinkedIn](https://www.linkedin.com/in/albin-shrestha): work
 - [X](https://x.com/albinshr): posts
 - [Instagram](https://www.instagram.com/adventureralbi/): outside work

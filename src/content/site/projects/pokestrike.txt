@@ -1,2 +1,2 @@
 play pokéstrike — the deployed game opens to the side, in a split editor.
-readme + source: https://github.com/Albisourous/pokestrike
+readme + source: https://github.com/Albinshr/pokestrike

@@ -106,6 +106,30 @@ export const SITE = {
   // trick as the game.
   boardFile: "leaderboard.txt",
 
+  // First-run snowboard coach cards. The tutorial renderer chooses the
+  // input set, but every player-facing string stays here.
+  gameTutorial: {
+    desktop: {
+      dive: { title: "HOLD SPACE", sub: "dive — build speed" },
+      release: { title: "LET GO", sub: "at bottom — max speed" },
+      backflip: { title: "DOUBLE TAP", sub: "space ×2 — backflip +2s" },
+    },
+    touch: {
+      dive: { title: "HOLD DOWN", sub: "dive — build speed" },
+      release: { title: "LET GO", sub: "at bottom — max speed" },
+      backflip: { title: "DOUBLE TAP", sub: "touch ×2 — backflip +2s" },
+    },
+    feedback: {
+      keepHolding: { title: "KEEP HOLDING", sub: "valley ahead" },
+      float: { title: "FLOAT", sub: "let it carry" },
+      rideOut: { title: "RIDE IT OUT", sub: "land clean" },
+      waitAir: { title: "WAIT FOR AIR", sub: "next crest" },
+      committed: { title: "COMMITTED", sub: "ride it out" },
+      clean: { title: "CLEAN", sub: "nice" },
+      dialed: { title: "DIALED", sub: "ride on" },
+    },
+  },
+
   // projects/pokestrike.txt is a real file in ./site/ but opens to the
   // side — a split editor group iframing the deployed game on GitHub
   // Pages. `aspect` (w/h) is the app's fixed logical ratio: the split
@@ -114,7 +138,7 @@ export const SITE = {
   // split on desktop, a normal editor tab on mobile.
   play: {
     "pokestrike.txt": {
-      url: "https://albisourous.github.io/pokestrike/",
+      url: "https://albinshr.github.io/pokestrike/",
       aspect: 540 / 960,
     },
   },
@@ -168,7 +192,7 @@ export const SITE = {
   // ActivityBar.jsx; these are the outbound links pinned to the bottom
   // of the rail. `icon` names an SVG in ActivityBar.jsx.
   socials: [
-    { name: "github", url: "https://github.com/Albisourous", icon: "github" },
+    { name: "github", url: "https://github.com/Albinshr", icon: "github" },
     {
       name: "linkedin",
       url: "https://www.linkedin.com/in/albin-shrestha",

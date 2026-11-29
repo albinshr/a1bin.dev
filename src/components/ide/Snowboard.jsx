@@ -10,16 +10,25 @@ import {
 } from "./scores.js";
 import { trackEvent } from "../../lib/metrics.js";
 import { SITE } from "../../content/site.js";
+import {
+  drawTutorial,
+  freshTutorial,
+  tutorialForced,
+  tutorialSafe,
+  tutorialWanted,
+  updateTutorial,
+} from "./snowboardTutorial.js";
 
 // ASCII-flavored snowboard on canvas. Hold SPACE — or press the snow —
 // to drop into the downhill and build speed; release to float off the
-// crest. Restart is the on-screen button only — a stray tap or a held
+// crest. In the air, two quick taps throw a backflip. Restart is the
+// on-screen button only — a stray tap or a held
 // space can't eat a run. The scene is drawn as vectors so it reads as a
 // game; the sky specks, pines and HUD stay literal Mononoki text, and
 // a dot-matrix overlay keeps the terminal texture. Land on a downslope
 // transition for a "perfect slide" — flat landings bounce, upslope
-// landings kill your speed, and a bad-angle landing wipes you out.
-// Endless — a run ends on a slam, a stall, or a night landing. The
+// landings kill your speed, and rotated landings slap you back up.
+// Endless — a run ends on a head hit, a stall, or a night landing. The
 // sun sets as you ride: 15 seconds of daylight banked and never
 // more — the buffer is the mistake budget. Ringed-dot tokens buy
 // +1s; clean downslope slides pay a small bonus plus a slice of
@@ -27,12 +36,12 @@ import { SITE } from "../../content/site.js";
 // can't hoard, rough landings and missed tokens bleed it, and at
 // zero the next touchdown ends it — the last flight glides out.
 // Tokens hang on jump arcs: daylight is earned by launching high
-// at speed. Hold a dive in the air and it winds up a spin — one
-// flip a flight, +3s and a speed kick for it, planing on lighter
-// gravity. Touching snow barely into the turn slaps you back up
-// still spinning — hold to spin back level and save it — but a
-// catch deeper into the rotation digs the deck in for a slam.
-// Hills steepen with distance.
+// at speed. Two quick airborne taps throw a backflip — +2s and a
+// speed kick for it, planing on lighter gravity. Touches deep into the turn
+// slap speed away and pop the rider back up; only a head hit slams.
+// Three chained perfect slides start fever — faster ceiling, bright
+// trail, speed lines and a HUD timer. Clouds are rare high-air +1s
+// targets. Every run rolls a fresh seed. Hills steepen with distance.
 
 const LEAD = 13; // rider's distance from the left edge, world units
 const VIEW_W = 52; // world units visible across the canvas
@@ -68,7 +77,7 @@ const rollTer = (seed) => {
   if (m !== 1) ter.amp = ter.amp.map((a) => a * m);
   return ter;
 };
-const hill = (x, ter) => {
+const baseHill = (x, ter) => {
   const b = Math.min(1, Math.max(0, (x - DIVERGE) / FADE));
   const mix = (r, base) => base + (r - base) * b;
   let y = 0;
@@ -79,6 +88,36 @@ const hill = (x, ter) => {
         x * mix(ter.frq[i], TER_BASE.frq[i]) + mix(ter.ph[i], TER_BASE.ph[i])
       );
   return (1 + Math.min(1, Math.max(0, x)) * mix(ter.steep, TER_BASE.steep)) * y;
+};
+
+// tutorial terrain — one clean sinusoidal rhythm for the opening hills.
+// The normal noise octaves make fine expert terrain, but they also make
+// noisy micro-hops; this wave keeps the first lesson large and readable.
+const TUTOR_AMP = 4.5;
+const TUTOR_LEN = 72; // m crest-to-crest — valleys every half wavelength
+const TUTOR_PHASE = 0.65; // starts just past a crest, already descending
+const TUTOR_BLEND_IN = 12;
+const TUTOR_HOLD_OUT = 180;
+const TUTOR_BLEND_OUT = 30;
+const tutorWave = (u, lift) =>
+  lift + TUTOR_AMP * Math.cos((u * Math.PI * 2) / TUTOR_LEN + TUTOR_PHASE);
+const smooth01 = (t) => {
+  const q = Math.min(1, Math.max(0, t));
+  return q * q * (3 - 2 * q);
+};
+const hill = (x, ter) => {
+  const raw = baseHill(x, ter);
+  if (ter.tutStart == null) return raw;
+  const u = x - ter.tutStart;
+  if (u < -TUTOR_BLEND_IN || u > TUTOR_HOLD_OUT + TUTOR_BLEND_OUT) return raw;
+  const shaped = tutorWave(u, ter.tutLift);
+  if (u < 0) {
+    const m = smooth01((u + TUTOR_BLEND_IN) / TUTOR_BLEND_IN);
+    return raw * (1 - m) + shaped * m;
+  }
+  if (u < TUTOR_HOLD_OUT) return shaped;
+  const m = smooth01((u - TUTOR_HOLD_OUT) / TUTOR_BLEND_OUT);
+  return shaped * (1 - m) + raw * m;
 };
 const slope = (x, ter) => (hill(x + 0.4, ter) - hill(x - 0.4, ter)) / 0.8;
 // the run starts just past the first crest — the lift drops you on
@@ -96,18 +135,18 @@ const startFor = (ter) => {
 };
 
 const G_FLOAT = 16; // released — floaty, hangs in the air
-const G_GLIDE = 6; // spinning — the tuck planes and falls slowest
+const G_GLIDE = 12; // spinning — only slightly lighter than normal flight
 const G_DIVE = 70; // held — drops hard
 const PUSH = 50; // slope → speed coupling on the snow
 const PITCH_MAX = 1.15; // rad — the board's steepest pitch; diving past it throws the flip
-const FLIP_ALT = 7; // units of clear snow under the board before a throw is allowed
-const SPIN_RAMP = 8; // wound up — spin rate climbs fast
-const SPIN_MAX = 26; // rad/s — a full turn about every quarter second
+const SPIN_RAMP = 7; // wound up — spin rate climbs fast
+const SPIN_MAX = 15; // rad/s — quick but readable backflip rotation
+const SPIN_FALL = -8; // fall speed a fast spin planes toward
 const SPIN_OUT = 36; // released — the spin glides back to zero
 const SPIN_GLIDE = 4; // rad/s — this much spin planes on lighter gravity
+const TAP_MAX = 0.22; // s — a press longer than this is a hold, not a tap
+const DOUBLE_TAP = 0.42; // s between quick airborne taps for a backflip
 const FLIP_OK = 0.9; // rad off-level — past this a touch is a rotated slap
-const SLAM_SPIN = 1.4; // rad into the turn — a deeper catch digs the deck in
-const SLAM_HIT = 32; // m/s driven into an upslope face — harder face-plants
 const SLIDE_AIR = 0.7; // seconds aloft before a downslope landing counts
 // rider extremities in world units — while spinning the head swings
 // below the board; the head touching snow is a slam, a board tip or
@@ -119,27 +158,108 @@ const V_MAX = 55;
 const RUN_LEN = 15; // seconds before the first nightfall
 const INTRO = 0.55; // lift ride before the run starts
 
-const fresh = () => {
+// scoped game audio — only combo/fever feedback, not a full soundscape.
+// The context is unlocked by the same first press that drives the game.
+const SOUND_KEY = "snowboard.sound";
+let actx = null;
+const soundWanted = () => {
+  try {
+    return localStorage.getItem(SOUND_KEY) !== "off";
+  } catch {
+    return true;
+  }
+};
+const storeSound = (on) => {
+  try {
+    localStorage.setItem(SOUND_KEY, on ? "on" : "off");
+  } catch {}
+};
+const unlockAudio = () => {
+  if (!soundWanted()) return null;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    actx ??= new AC();
+    if (actx.state === "suspended") void actx.resume();
+    return actx;
+  } catch {
+    return null;
+  }
+};
+const tone = (freq, dur = 0.08, type = "square", volume = 0.025, delay = 0, endFreq = null) => {
+  const ac = unlockAudio();
+  if (!ac) return;
+  const t0 = ac.currentTime + delay;
+  const osc = ac.createOscillator();
+  const gain = ac.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, t0 + dur);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(volume, t0 + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(gain);
+  gain.connect(ac.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.02);
+  osc.onended = () => {
+    osc.disconnect();
+    gain.disconnect();
+  };
+};
+const playPerfect = (combo) => {
+  // the third perfect is covered by the fever arpeggio in the same step
+  if (combo !== 3)
+    tone(340 + Math.min(combo, 8) * 55, 0.075, "square", 0.022);
+};
+const playFever = () => {
+  tone(392, 0.09, "square", 0.024);
+  tone(523, 0.1, "square", 0.026, 0.045);
+  tone(784, 0.13, "square", 0.028, 0.09);
+};
+const playFlip = () => {
+  // low punch plus a rising major chime — impact first, sparkle after
+  tone(190, 0.11, "sine", 0.045, 0, 75);
+  tone(392, 0.055, "triangle", 0.024, 0.015);
+  tone(587, 0.07, "triangle", 0.027, 0.06);
+  tone(784, 0.1, "triangle", 0.03, 0.105);
+  tone(1568, 0.15, "sine", 0.017, 0.15, 2093);
+};
+
+const fresh = (tutorial = false) => {
   const seed = (Math.random() * 0xffffffff) >>> 0;
   const ter = rollTer(seed);
   const start = startFor(ter);
+  if (tutorial) {
+    ter.tutLift =
+      baseHill(start, ter) - TUTOR_AMP * Math.cos(TUTOR_PHASE);
+    ter.tutStart = start;
+  }
   return {
     seed,
     ter,
     start,
     x: start,
     y: hill(start, ter),
-    vy: 0,
+    vy: tutorial ? slope(start, ter) * 20 : 0,
     vx: 20,
     cam: hill(start, ter),
     ground: true,
     held: false,
     combo: 0, // consecutive perfect slides
+    feverT: 0, // seconds in the current fever chain — zero means inactive
+    feverFlash: 0, // border pulse left after entering fever
+    trail: [], // fading fever breadcrumbs in world coordinates
     air: 0, // st.t at launch — hangtime refunds land on a clean slide
-    holdAir: 0, // seconds held airborne — the flip wants a real grab
-    spin: 0, // board rotation this flight, rad — forward is a front flip
+    spin: 0, // board rotation this flight, rad — negative is a backflip
     spinV: 0, // rad/s — ramps while held, glides out on release
-    flips: 0, // full turns banked this flight — each pays +2s
+    backflip: false, // double-tap trick is committed — finishes without holding
+    pressT: -Infinity, // real time of the current input press
+    lastTap: -Infinity, // real time of the last quick airborne tap release
+    lastTapAir: false,
+    flips: 0, // full backflips banked this flight — each pays +2s
+    flipId: 0, // monotone id so the tutorial can consume each payout once
+    lastFlip: null, // latest banked backflip {id}
     stoked: 0, // hands-up celebration left after a banked turn, sec
     hitstop: 0, // brief freeze on a banked turn — the punch
     boost: 0, // seconds of flip-landing speed burst left
@@ -148,12 +268,14 @@ const fresh = () => {
     t: 0, // seconds ridden — night falls at dayLen
     dayLen: RUN_LEN, // sun pickups buy more daylight
     collected: new Set(), // grabbed sun tokens
-    death: null, // "wiped out" on a bad-angle slam
+    clouded: new Set(), // clouds already touched this run
+    death: null, // head hit, stall, or night landing
     crashed: false, // rider lies flat on the snow
     over: false,
     recorded: false, // best already saved for this run
     naming: false, // typing a rider name on the over screen
     nameBuf: "",
+    tut: tutorial ? freshTutorial() : null,
   };
 };
 
@@ -213,25 +335,40 @@ const tokenY = (n, h, ter) => {
   return y > band + 0.6 ? Math.min(y, hill(n, ter) + 5) : band;
 };
 
+// clouds sit high enough that only committed launches can touch them.
+// They are sparse — a bonus target, not a second token economy.
+const CLOUD_RATE = 97; // candidacy: about one meter in ninety-seven
+const CLOUD_MIN = 44; // meters between surviving clouds
+const cloudCandidate = (n, seed) => placeHash(n, seed) % CLOUD_RATE === 0;
+const isCloud = (n, seed) => {
+  if (n < 80 || isToken(n, seed) || !cloudCandidate(n, seed)) return false;
+  for (let k = n - CLOUD_MIN; k < n; k++)
+    if (cloudCandidate(k, seed)) return false;
+  return true;
+};
+const cloudY = (n, h, ter) => hill(n, ter) + 8 + ((h >>> 5) % 45) / 10;
+const cloudW = (h) => 3.8 + ((h >>> 9) % 3) * 0.8;
+
 function step(st, dt) {
   if (st.intro > 0) {
     st.intro -= dt;
     return;
   }
-  // a banked turn stops the world for a beat so the +2s lands
+  // a banked turn stops the world for a beat so the payout lands
   if (st.hitstop > 0) {
     st.hitstop -= dt;
     return;
   }
   st.t += dt;
   st.x += st.vx * dt;
-  // a live +2s keeps floating up the rider — lesser pops can't clobber it
+  const forgiving = tutorialSafe(st);
+  // a live flip payout keeps floating up the rider — lesser pops can't clobber it
   const say = (fx) => {
     if (st.fx?.kind !== "flip") st.fx = fx;
   };
   const s = slope(st.x, st.ter);
   const g =
-    st.spinV > SPIN_GLIDE
+    Math.abs(st.spinV) > SPIN_GLIDE
       ? G_GLIDE
       : st.held && st.spin === 0
         ? G_DIVE
@@ -239,13 +376,20 @@ function step(st, dt) {
   if (st.ground) {
     const y2 = hill(st.x, st.ter);
     // launch when the ballistic arc stays above the new ground —
-    // i.e. the hill curved away under the board
-    if (st.y + st.vy * dt - 0.5 * g * dt * dt > y2) {
+    // i.e. the hill curved away under the board. The tutorial pins the
+    // board through hold-cued descents so noise in the opening hills
+    // can't throw accidental hops before the player learns the rhythm.
+    const launching = st.y + st.vy * dt - 0.5 * g * dt * dt > y2;
+    const pinned = forgiving && st.tut?.cue === "hold";
+    if (launching && !pinned) {
       st.ground = false;
       st.air = st.t; // hangtime clock starts at launch
-      st.holdAir = 0;
       st.spin = 0;
       st.spinV = 0;
+      st.backflip = false;
+      st.pressT = -Infinity;
+      st.lastTap = -Infinity;
+      st.lastTapAir = false;
       st.flips = 0; // spin state starts fresh each flight
       st.stoked = 0;
       // lip kick — a sharp crest throws extra height, like a real kicker
@@ -255,75 +399,67 @@ function step(st, dt) {
     } else {
       st.y = y2;
       st.vy = s * st.vx;
-      // held doubles the pump — the committed tuck — while the
-      // release only gets the loose pump. On snow there's no carve:
-      // holding is the fast verb, the cost lives in the air
+      // held doubles the downhill pump — the committed tuck — while
+      // the release only gets the loose pump
       if (s < 0) st.vx += -s * PUSH * (st.held ? 2 : 1) * dt;
-      // climbs bleed at half the rate descents pay — speed carries
-      // up the faces instead of dying on them
-      else st.vx += -s * PUSH * 0.5 * dt;
+      // climbs invert the input: released edges glide over the rise,
+      // held edges bite and plow snow. Holding through an uphill face
+      // bleeds speed as hard as holding down a descent builds it
+      else st.vx += -s * PUSH * (st.held ? (forgiving ? 0.7 : 2) : 0.5) * dt;
       // the glide pull only rescues a released ride — held and already
       // slow, no assist is left: a climb stalls the run outright
       // instead of pinning it mid-slope
-      if (!st.held || st.vx > V_MIN) st.vx += (18 - st.vx) * 0.5 * dt;
+      if (!st.held || st.vx > V_MIN || forgiving) st.vx += (18 - st.vx) * 0.5 * dt;
     }
   } else {
     st.vy -= g * dt;
-    // rotation catches air — the tuck bleeds fall speed toward a
-    // float, so a steep committed dive has room to come around
-    if (st.spinV > SPIN_GLIDE) st.vy += (-4 - st.vy) * Math.min(1, 10 * dt);
+    // rotation catches a little air — the tuck bleeds fall speed, but
+    // not enough to float the trick for free
+    if (Math.abs(st.spinV) > SPIN_GLIDE)
+      st.vy += (SPIN_FALL - st.vy) * Math.min(1, 10 * dt);
     st.y += st.vy * dt;
-    // hold to dive — a tap never throws. The flip wants the button
-    // held a beat, the dive committed (pitched past the board's max
-    // or falling fast), AND enough snow under the board to finish
-    // the rotation. Only a real launch gets all three; the snap
-    // back to level keeps the landing survivable.
-    if (st.held) st.holdAir += dt;
-    else st.holdAir = 0;
-    const committed =
-      -Math.atan2(st.vy, st.vx) > PITCH_MAX || st.vy < -24;
-    const canSpin =
-      (st.holdAir >= 0.3 &&
-        committed &&
-        st.y - hill(st.x, st.ter) > FLIP_ALT) ||
-      st.spin > 0;
-    if (st.held && canSpin) {
-      // the throw — a held key past the gate kicks the spin up
-      // instead of winding slowly from zero
-      if (st.spinV < SPIN_MAX * 0.6) st.spinV = SPIN_MAX * 0.6;
-      st.spinV += (SPIN_MAX - st.spinV) * Math.min(1, SPIN_RAMP * dt);
+    // The only trick is the double-tap backflip. Once thrown it stays
+    // committed even after release; holding the button otherwise just dives.
+    if (st.backflip) {
+      if (st.spinV > -SPIN_MAX * 0.68) st.spinV = -SPIN_MAX * 0.68;
+      st.spinV += (-SPIN_MAX - st.spinV) * Math.min(1, SPIN_RAMP * dt);
     } else {
       st.spinV += (0 - st.spinV) * Math.min(1, SPIN_OUT * dt);
       // release swings the board to the nearest level — bail before
       // halfway and the turn unwinds flat; commit past it and the
       // roll carries through to the payout
-      const level = st.spin < Math.PI ? 0 : Math.PI * 2;
+      const level =
+        Math.abs(st.spin) < Math.PI ? 0 : Math.sign(st.spin) * Math.PI * 2;
       const rest = level - st.spin;
       st.spin += Math.abs(rest) < 0.2 ? rest : rest * Math.min(1, SPIN_OUT * 0.6 * dt);
     }
     st.spin += st.spinV * dt;
-    if (st.spin >= Math.PI * 2) {
+    if (st.spin <= -Math.PI * 2) {
       st.flips += 1; // count them — enough air chains into the next
+      const pay = 2;
+      st.flipId += 1;
+      st.lastFlip = { id: st.flipId };
       st.spin = 0;
       st.spinV = 0;
-      // nth flip pays n+1 seconds — chains snowball the reward
-      st.dayLen = Math.min(st.dayLen + st.flips + 1, st.t + RUN_LEN);
+      st.backflip = false;
+      // Backflips are the only trick: quick to input, expensive to mistime.
+      st.dayLen = Math.min(st.dayLen + pay, st.t + RUN_LEN);
       st.stoked = 0.8; // hands up — the flip paid out
       st.hitstop = 0.12; // freeze a beat so the payout lands
+      playFlip();
       st.fx = {
         x: st.x,
         y: st.y,
         t: 0,
-        text: `+${st.flips + 1}s`,
+        text: `+${pay}s`,
         kind: "flip",
         stick: true,
       };
     }
     const y2 = hill(st.x, st.ter);
     // body angle off the slope — spinning swings the head below the
-    // board. Lethal touchdowns: head-first, or the deck catching
-    // deep into the rotation. A shallow rotated touch just slaps
-    // you back up still turning — hold space to spin level and save it.
+    // board. The only lethal touchdown is the head itself hitting snow.
+    // Rotated board and limb touches slap speed away instead.
     const tilt =
       st.spin +
       Math.max(-PITCH_MAX, Math.min(PITCH_MAX, -Math.atan2(st.vy, st.vx))) +
@@ -338,40 +474,41 @@ function step(st, dt) {
       // board angle off the slope — a rotated touch is a slap, the
       // rest is the usual landing math
       const off = tilt - Math.round(tilt / (Math.PI * 2)) * Math.PI * 2;
-      // rotation depth at contact — how far through the flip the deck
-      // caught snow. Inside the save window a rotated touch still
-      // slaps; deeper than that it catches like an edge and slams
-      const soff = st.spin < Math.PI ? st.spin : Math.PI * 2 - st.spin;
-      if (limbHit || soff > SLAM_SPIN) {
-        // head-first or a deep edge catch — the two lethal impacts.
-        // Anything shallower is survivable: slap, bounce, or ride.
-        st.ground = true;
-        st.crashed = true;
-        st.death = limbHit ? "head-first slam" : "caught an edge";
-        st.over = true;
-        st.y = y2;
-        say({ x: st.x, y: st.y, t: 0, text: "slam!", kind: "bad" });
+      if (limbHit) {
+        // head-first is the one lethal impact. Anything shallower is
+        // survivable: slap, bounce, or ride.
+        if (forgiving) {
+          // tutorial opening — lethal inputs become recoverable slaps
+          st.combo = 0;
+          st.y = Math.max(st.y, y2 + 0.2);
+          st.vy = 7;
+          st.vx *= 0.9;
+          st.spin = 0;
+          st.spinV = 0;
+          st.backflip = false;
+          say({ x: st.x, y: st.y, t: 0, text: "sketchy", kind: "bad" });
+        } else {
+          st.ground = true;
+          st.crashed = true;
+          st.death = "head-first slam";
+          st.over = true;
+          st.y = y2;
+          say({ x: st.x, y: st.y, t: 0, text: "slam!", kind: "bad" });
+        }
       } else if (Math.abs(off) > FLIP_OK) {
-        // rotated contact — popped back up still turning; a held key
-        // can spin back level before the next touch. Each slap bleeds
-        // speed, and running out of it mid-rotation stalls the run
+        // rotated contact — popped back up still turning. Each slap
+        // bleeds speed; if the ride later becomes too slow, the normal stall wins.
         st.combo = 0;
         st.y = Math.max(st.y, y2 + 0.2); // eject above the surface
         st.vy = 7;
         st.vx *= 0.9;
-        if (st.vx < 4) {
-          st.ground = true;
-          st.crashed = true;
-          st.death = "stalled out";
-          st.over = true;
-          st.y = y2;
-        }
         say({ x: st.x, y: st.y, t: 0, text: "sketchy", kind: "bad" });
       } else if (s2 < -0.28) {
         st.ground = true;
         st.y = y2;
         st.vy = s2 * st.vx;
         st.combo += 1;
+        playPerfect(st.combo);
         st.vx += -s2 * 9 + Math.min(6, 2 + st.combo);
         // daylight income only lands after a real flight — hops still
         // kick and combo, but riding the terrain's own little bumps
@@ -393,22 +530,13 @@ function step(st, dt) {
           kind: "good",
         });
       } else if (s2 > 0.28) {
-        // upslope — a soft touch still rides the rise out, just
-        // scrubbed; carrying real speed into the face is a slam, not
-        // a climb. Impact is the speed driven into the wall: the
-        // horizontal plow plus whatever fall you brought down on it
+        // upslope — even a hard face-plant is not lethal unless the
+        // head itself hit above. The hill scrubs speed; too slow stalls.
         st.ground = true;
         st.y = y2;
         st.combo = 0;
-        if (st.vx * s2 - st.vy > SLAM_HIT) {
-          st.crashed = true;
-          st.death = "wiped out";
-          st.over = true;
-          say({ x: st.x, y: st.y, t: 0, text: "slam!", kind: "bad" });
-        } else {
-          st.vx += -s2 * 9;
-          say({ x: st.x, y: st.y, t: 0, text: "rough", kind: "bad" });
-        }
+        st.vx += -s2 * 9;
+        say({ x: st.x, y: st.y, t: 0, text: "rough", kind: "bad" });
         st.vy = s2 * st.vx;
       } else if (st.vy < -7) {
         // flat landing with real impact — bounce instead of sliding
@@ -443,6 +571,27 @@ function step(st, dt) {
       say({ x: pn, y: py, t: 0, text: "+1s", kind: "time" });
     }
   }
+  // cloud touch — rare high-air target. The small lift makes the reward
+  // physical, while the daylight payout stays inside the same 15s cap.
+  if (!st.ground) {
+    // Scan centers across the cloud's whole width — a fast frame can
+    // jump past the single meter Math.round(x) would otherwise test.
+    for (let cn = Math.floor(st.x - 5.5); cn <= Math.ceil(st.x + 5.5); cn++) {
+      const ch = placeHash(cn, st.seed);
+      if (!isCloud(cn, st.seed) || st.clouded.has(cn)) continue;
+      const cy = cloudY(cn, ch, st.ter);
+      const cw = cloudW(ch);
+      const dx = (st.x - cn) / cw;
+      const dy = (st.y + 1.2 - cy) / 1.8;
+      if (dx * dx + dy * dy < 1) {
+        st.clouded.add(cn);
+        st.dayLen = Math.min(st.dayLen + 1, st.t + RUN_LEN);
+        st.vy += 2.4;
+        say({ x: cn, y: cy, t: 0, text: "cloud +1s", kind: "cloud" });
+        break;
+      }
+    }
+  }
   if (st.fx && (st.fx.t += dt) > 0.9) st.fx = null;
   if (st.stoked > 0) st.stoked -= dt; // hands come back down
   // flip-landing boost — a few seconds of free acceleration and a
@@ -451,14 +600,31 @@ function step(st, dt) {
     st.boost -= dt;
     st.vx += 25 * dt;
   }
-  // fever — chained slides unlock a higher top speed
+  // fever — chained slides unlock a higher top speed. The state gets
+  // its own clock, flash and world-space trail so it reads as a mode,
+  // not as a hidden stat tweak.
+  for (const p of st.trail) p.ttl -= dt;
+  st.trail = st.trail.filter((p) => p.ttl > 0);
+  if (st.combo >= 3 && !st.over) {
+    if (st.feverT === 0) {
+      st.feverFlash = 0.55;
+      st.hitstop = Math.max(st.hitstop, 0.08);
+      playFever();
+    }
+    st.feverT += dt;
+    st.trail.push({ x: st.x, y: st.y, ttl: 0.48 });
+    if (st.trail.length > 34) st.trail.splice(0, st.trail.length - 34);
+  } else {
+    st.feverT = 0;
+  }
+  if (st.feverFlash > 0) st.feverFlash -= dt;
   const vmax =
     (st.combo >= 3 ? V_MAX + 8 : V_MAX) + (st.boost > 0 ? 15 : 0);
   // carving can pull speed under the glide floor — that's the stall.
   // Release before it hits zero and the snow hands the glide back.
-  const vmin = st.ground && st.held ? 0 : V_MIN;
+  const vmin = st.ground && st.held ? (forgiving ? 8 : 0) : V_MIN;
   st.vx = Math.min(vmax, Math.max(vmin, st.vx));
-  if (st.ground && st.vx <= 0.3 && !st.over) {
+  if (!forgiving && st.ground && st.vx <= 0.3 && !st.over) {
     st.vx = 0;
     st.death = "stalled out";
     st.over = true;
@@ -470,6 +636,7 @@ function step(st, dt) {
     st.over = true;
   }
   st.cam += (st.y - st.cam) * Math.min(1, 8 * dt);
+  updateTutorial(st, dt, slope);
 }
 
 const FONT = '"Mononoki", monospace';
@@ -500,6 +667,40 @@ function drawToken(ctx, x, y) {
   ctx.fill();
 }
 
+// high-air bonus target — a simple vector cloud, wide enough to read
+// through the dot-matrix overlay without becoming a second sun token.
+function drawCloud(ctx, x, y, w) {
+  const h = w * 0.32;
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.48, y + h * 0.25);
+  ctx.bezierCurveTo(
+    x - w * 0.55,
+    y - h * 0.15,
+    x - w * 0.28,
+    y - h * 0.4,
+    x - w * 0.14,
+    y - h * 0.25
+  );
+  ctx.bezierCurveTo(
+    x - w * 0.05,
+    y - h * 0.65,
+    x + w * 0.3,
+    y - h * 0.55,
+    x + w * 0.32,
+    y - h * 0.18
+  );
+  ctx.bezierCurveTo(
+    x + w * 0.52,
+    y - h * 0.2,
+    x + w * 0.58,
+    y + h * 0.05,
+    x + w * 0.44,
+    y + h * 0.25
+  );
+  ctx.closePath();
+  ctx.stroke();
+}
+
 function draw(ctx, st, C, W, H, best) {
   const sx = W / VIEW_W;
   const sy = H / VIEW_H;
@@ -525,6 +726,25 @@ function draw(ctx, st, C, W, H, best) {
     const h = placeHash(n, st.seed);
     if (h % (17 + (hash(st.seed ^ 0x5ec) % 13)) !== 0) continue;
     ctx.fillText(h % 2 ? "'" : ".", (n - camX * 0.5) * sx, 10 + ((h >>> 5) % Math.round(anchorY * 0.5)));
+  }
+
+  // fever speed lines — fixed screen-space streaks, stronger with speed.
+  if (st.combo >= 3 && !st.over) {
+    ctx.save();
+    ctx.strokeStyle = C.accent;
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.14 + Math.min(0.18, st.vx / 240);
+    const span = W + 120;
+    for (let i = 0; i < 12; i++) {
+      const lx = W + 50 - ((st.t * (170 + st.vx * 4) + i * 97) % span);
+      const ly = 18 + ((hash(i * 7919) >>> 4) % Math.max(40, H * 0.72));
+      const len = 7 + (hash(i * 131) % 15);
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(lx + len, ly);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // main slope — filled snow body + bright surface line
@@ -568,6 +788,21 @@ function draw(ctx, st, C, W, H, best) {
     if (gy < 44 || gy > H - 8) continue;
     ctx.fillText("|", tx, gy - 6);
     ctx.fillText(`${n - st.start}m`, tx, gy - 32);
+  }
+
+  // fever trail — world-space breadcrumbs behind the rider. They fade
+  // out even after the chain breaks, so the mode leaves a visible wake.
+  if (st.trail.length) {
+    ctx.save();
+    ctx.fillStyle = C.accent;
+    for (const p of st.trail) {
+      const a = Math.max(0, p.ttl / 0.48);
+      ctx.globalAlpha = a * 0.44;
+      ctx.beginPath();
+      ctx.arc((p.x - camX) * sx, ty(p.y), 1.2 + a * 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   // rider — snowboarder + board, rotated with the slope / flight path.
@@ -623,9 +858,9 @@ function draw(ctx, st, C, W, H, best) {
     : st.ground
       ? -Math.atan(slope(st.x, st.ter))
       : Math.max(-1.15, Math.min(1.15, -Math.atan2(st.vy, st.vx))) +
-        st.spin; // front flip — clockwise spin rides the flight path
+        st.spin; // negative backflip rotation
   // spin ghosts — the deck leaves afterimages while the flip is fast
-  if (!st.ground && !st.crashed && st.spinV > 3) {
+  if (!st.ground && !st.crashed && Math.abs(st.spinV) > 3) {
     ctx.save();
     ctx.translate(px, py);
     ctx.fillStyle = C.accent;
@@ -674,7 +909,7 @@ function draw(ctx, st, C, W, H, best) {
   const tucked =
     !st.ground &&
     !st.crashed &&
-    (st.spinV > 2.5 ||
+    (Math.abs(st.spinV) > 2.5 ||
       Math.abs(
         st.spin - Math.round(st.spin / (Math.PI * 2)) * Math.PI * 2
       ) > FLIP_OK);
@@ -723,6 +958,19 @@ function draw(ctx, st, C, W, H, best) {
   ctx.restore();
   }
 
+  drawTutorial(ctx, st, C, {
+    W,
+    H,
+    sx,
+    sy,
+    camX,
+    ty,
+    px,
+    py,
+    hill,
+    slope,
+  });
+
   // floating landing feedback — rises and fades
   if (st.fx) {
     const a = 1 - st.fx.t / 0.9;
@@ -730,7 +978,7 @@ function draw(ctx, st, C, W, H, best) {
     ctx.fillStyle =
       st.fx.kind === "good"
         ? C.accent
-        : st.fx.kind === "time" || st.fx.kind === "flip"
+        : st.fx.kind === "time" || st.fx.kind === "flip" || st.fx.kind === "cloud"
           ? C.accent2
           : C.dim;
     ctx.font = `bold ${st.fx.kind === "flip" ? 17 : 13}px ${FONT}`;
@@ -757,6 +1005,20 @@ function draw(ctx, st, C, W, H, best) {
     ctx.globalAlpha = 1;
   }
 
+  // clouds — sparse high-air targets. Touched clouds vanish; they are
+  // bonuses for committed launches, not repeatable farming spots. Drawn
+  // over the night dim like tokens so the target stays readable.
+  ctx.strokeStyle = C.accent2;
+  ctx.lineWidth = 1.2;
+  for (let n = Math.floor(camX) - 4; n < camX + VIEW_W + 8; n++) {
+    const ch = placeHash(n, st.seed);
+    if (!isCloud(n, st.seed) || st.clouded.has(n)) continue;
+    const cx = (n - camX) * sx;
+    const cy = ty(cloudY(n, ch, st.ter)) + Math.sin(st.t * 1.4 + n) * 1.2;
+    if (cy < -30 || cy > H + 30) continue;
+    drawCloud(ctx, cx, cy, Math.max(22, cloudW(ch) * sx));
+  }
+
   // time tokens — ringed dots bobbing on the snow, +1s each. Drawn
   // over the night dim so they read as beacons in the dark.
   ctx.strokeStyle = C.accent2;
@@ -771,6 +1033,17 @@ function draw(ctx, st, C, W, H, best) {
     drawToken(ctx, (n - camX) * sx, gy);
   }
 
+  // fever entry pulse — a hard border flash makes the state change
+  // visible even before the trail and speed lines read.
+  if (st.feverFlash > 0) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, st.feverFlash / 0.55) * 0.62;
+    ctx.strokeStyle = C.accent;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(5, 5, W - 10, H - 10);
+    ctx.restore();
+  }
+
   // HUD — monospace text, same voice as the rest of the IDE
   ctx.textAlign = "left";
   ctx.font = `12px ${FONT}`;
@@ -779,28 +1052,39 @@ function draw(ctx, st, C, W, H, best) {
   const hud = `${st.vx.toFixed(0)} m/s   ${Math.floor(st.x - st.start)} m   ${left > 0 ? `${left}s` : "night"}`;
   ctx.fillText(hud, 12, 22);
   if (st.combo > 1) {
-    ctx.fillStyle = st.combo >= 3 ? C.accent : C.dim;
-    ctx.fillText(
-      `   ${st.combo >= 3 ? "fever" : "slide"} x${st.combo}`,
-      12 + ctx.measureText(hud).width,
-      22
-    );
+    const fever = st.combo >= 3;
+    const label = fever
+      ? `fever x${st.combo} ${st.feverT.toFixed(1)}s`
+      : `slide x${st.combo}`;
+    const tx = 24 + ctx.measureText(hud).width;
+    if (fever) {
+      ctx.fillStyle = C.accent;
+      ctx.fillRect(tx - 5, 10, ctx.measureText(label).width + 10, 16);
+      ctx.fillStyle = C.bg;
+      ctx.fillText(label, tx, 22);
+    } else {
+      ctx.fillStyle = C.dim;
+      ctx.fillText(label, tx, 22);
+    }
     ctx.fillStyle = C.dim;
   }
   ctx.textAlign = "right";
-  ctx.fillStyle = st.held ? C.accent : C.dim;
-  ctx.fillText(
-    TOUCH
-      ? `${st.held ? "dropping" : "hold — drop"}`
-      : `${st.held ? "dropping" : "hold space — drop"}`,
-    W - 12,
-    22
-  );
+  const plowing = st.ground && st.held && slope(st.x, st.ter) > 0;
+  ctx.fillStyle = plowing ? C.accent2 : st.held ? C.accent : C.dim;
+  const action = st.held ? (plowing ? "plowing" : "dropping") : null;
+  if (!st.tut || st.tut.alpha <= 0.01)
+    ctx.fillText(
+      TOUCH
+        ? `${action ?? "hold — drop"}`
+        : `${action ?? "hold space — drop"}`,
+      W - 12,
+      22
+    );
   ctx.textAlign = "left";
 
   // control hint — up during the lift ride, lingers into the first
   // stretch of the run
-  if (st.intro > 0 || st.t < 1.2) {
+  if ((!st.tut || st.tut.alpha <= 0.01) && (st.intro > 0 || st.t < 1.2)) {
     ctx.textAlign = "center";
     ctx.font = `bold 14px ${FONT}`;
     ctx.fillStyle = C.ink;
@@ -820,7 +1104,11 @@ function draw(ctx, st, C, W, H, best) {
     ctx.fillText(st.death, W / 2, H * 0.4);
     ctx.font = `13px ${FONT}`;
     ctx.fillStyle = C.ink;
-    ctx.fillText(`${Math.floor(st.x - st.start)} m   best ${best} m`, W / 2, H * 0.4 + 22);
+    ctx.fillText(
+      `${Math.floor(st.x - st.start)} m   best ${best} m`,
+      W / 2,
+      H * 0.4 + 22
+    );
     if (st.naming) {
       ctx.fillStyle = C.accent;
       ctx.fillText(
@@ -848,12 +1136,45 @@ const commitName = (st) => {
   st.nameBuf = "";
 };
 
+// input edges — the same single button carries rhythm and the one trick.
+// A backflip needs two quick airborne taps. A long second press is a
+// downhill hold, not a trick, so normal slope input never misfires.
+const pressInput = (st) => {
+  if (st.over) return;
+  unlockAudio();
+  st.held = true;
+  st.pressT = performance.now() / 1000;
+};
+
+const releaseInput = (st, countTap = true) => {
+  st.held = false;
+  if (!countTap || st.over) return;
+  const now = performance.now() / 1000;
+  const quick = now - st.pressT <= TAP_MAX;
+  const air = !st.ground && st.intro <= 0;
+  if (!air || !quick) {
+    st.lastTapAir = false;
+    return;
+  }
+  if (st.lastTapAir && now - st.lastTap <= DOUBLE_TAP) {
+    if (!st.backflip) {
+      st.backflip = true;
+      st.spinV = Math.min(st.spinV, -SPIN_MAX * 0.68);
+    }
+    st.lastTapAir = false;
+  } else {
+    st.lastTap = now;
+    st.lastTapAir = true;
+  }
+};
+
 export default function Snowboard({ onOpenFile }) {
+  const [sound, setSound] = useState(soundWanted);
   const sim = useRef(null);
-  if (!sim.current) sim.current = fresh();
+  if (!sim.current) sim.current = fresh(tutorialWanted(loadBest()));
+  const best = useRef(loadBest());
   // dev-only: scripts/record-game.mjs reads the live sim to play a take
   if (import.meta.env.DEV) window.__st = sim.current;
-  const best = useRef(loadBest());
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
   // Touch can't type on a canvas — the name prompt is a real input.
@@ -906,15 +1227,15 @@ export default function Snowboard({ onOpenFile }) {
         // screen shows, so 0m slams and never-posted runs count too.
         // why feeds the death-mix counter in api/metrics.js
         trackEvent("run", { why: sim.current.death });
-        const d = Math.floor(sim.current.x - sim.current.start);
+        const st = sim.current;
+        const d = Math.floor(st.x - st.start);
         if (d > best.current) {
           best.current = d;
           saveBest(d);
         }
-        // leaderboard — one row per player, best run wins
         postScore({
           d,
-          why: sim.current.death,
+          why: st.death,
           name: riderName() || null,
           at: Date.now(),
         });
@@ -968,13 +1289,16 @@ export default function Snowboard({ onOpenFile }) {
       }
       if (e.code === "Space") {
         e.preventDefault();
-        if (!st.over) st.held = true;
+        if (!st.over) {
+          if (!e.repeat) pressInput(st);
+          else st.held = true;
+        }
       }
     };
     const up = (e) => {
-      if (e.code === "Space") sim.current.held = false;
+      if (e.code === "Space") releaseInput(sim.current);
     };
-    const blur = () => (sim.current.held = false);
+    const blur = () => releaseInput(sim.current, false);
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", blur);
@@ -994,8 +1318,18 @@ export default function Snowboard({ onOpenFile }) {
   const restart = () => {
     setTouchNaming(false);
     setShareMsg("share");
-    Object.assign(sim.current, fresh());
+    const teach = tutorialForced() || (!!sim.current.tut && !sim.current.tut.done);
+    Object.assign(sim.current, fresh(teach));
+    best.current = loadBest();
     setOver(false);
+  };
+
+  const toggleSound = () => {
+    const next = !sound;
+    storeSound(next);
+    setSound(next);
+    if (next) unlockAudio();
+    else if (actx) void actx.suspend();
   };
 
   // native share sheet where it exists (iMessage etc.), clipboard
@@ -1021,10 +1355,10 @@ export default function Snowboard({ onOpenFile }) {
         // a run's ending is inert — only the restart button rides again
         if (sim.current.over) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        sim.current.held = true;
+        pressInput(sim.current);
       }}
-      onPointerUp={() => (sim.current.held = false)}
-      onPointerCancel={() => (sim.current.held = false)}
+      onPointerUp={() => releaseInput(sim.current)}
+      onPointerCancel={() => releaseInput(sim.current, false)}
     >
       <canvas ref={canvasRef} className="game__canvas" aria-label="ascii snowboard game" />
       {touchNaming && (
@@ -1076,6 +1410,25 @@ export default function Snowboard({ onOpenFile }) {
           </button>
         </div>
       )}
+      <div
+        className="game__controls"
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+        onPointerCancel={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          className="game__sound"
+          aria-pressed={sound}
+          title="toggle combo and fever sound"
+          onClick={(e) => {
+            toggleSound();
+            e.currentTarget.blur();
+          }}
+        >
+          {sound ? "sound" : "muted"}
+        </button>
+      </div>
     </div>
   );
 }
