@@ -48,6 +48,13 @@ body {
   color: var(--select-text);
 }
 
+.svg-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
 .ide {
   display: grid;
   grid-template-rows: 34px 1fr 24px;
@@ -68,7 +75,36 @@ body {
   // edge sags, then the fall rocks side to side like fabric fluttering.
   &--drop {
     transform-origin: 16px 0;
-    animation: ide-drop 1.5s cubic-bezier(0.4, 0.04, 0.62, 0.5) forwards;
+    animation:
+      ide-drop 1.5s cubic-bezier(0.4, 0.04, 0.62, 0.5) forwards,
+      ide-cloth-shape 1.5s linear forwards;
+    filter: url("#ide-cloth-warp");
+    will-change: transform, clip-path;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 100;
+      pointer-events: none;
+      opacity: 0;
+      background:
+        linear-gradient(
+          102deg,
+          transparent 0 8%,
+          color-mix(in srgb, var(--fold-light) 12%, transparent) 15%,
+          transparent 23%,
+          color-mix(in srgb, var(--fold-shade) 28%, transparent) 34%,
+          transparent 45%,
+          color-mix(in srgb, var(--fold-light) 9%, transparent) 55%,
+          transparent 64%,
+          color-mix(in srgb, var(--fold-shade) 24%, transparent) 76%,
+          transparent 88%
+        );
+      background-size: 170% 170%;
+      mix-blend-mode: soft-light;
+      animation: ide-cloth-folds 1.5s ease-in-out forwards;
+    }
   }
 
   // Drop finished — leave layout entirely (set on animationend).
@@ -85,23 +121,101 @@ body {
 
 @keyframes ide-drop {
   12% {
-    transform: rotate(2.6deg) skewX(1.2deg) scaleY(0.99);
+    transform: perspective(900px) rotateX(1.2deg) rotateZ(2.6deg)
+      skewX(1.2deg) scaleY(0.99);
   }
   28% {
-    transform: rotate(-1.8deg) skewX(-1.6deg) translateY(5vh);
+    transform: perspective(900px) rotateX(-2.4deg) rotateY(1.8deg)
+      rotateZ(-1.8deg) skewX(-1.6deg) translateY(5vh);
   }
   46% {
-    transform: rotate(2deg) skewX(1deg) translateY(20vh) translateX(1.2vw);
+    transform: perspective(900px) rotateX(3deg) rotateY(-2.6deg) rotateZ(2deg)
+      skewX(1deg) translateY(20vh) translateX(1.2vw);
   }
   64% {
-    transform: rotate(-1.3deg) skewX(-0.9deg) translateY(48vh)
-      translateX(-1.6vw);
+    transform: perspective(900px) rotateX(-2deg) rotateY(2.2deg)
+      rotateZ(-1.3deg) skewX(-0.9deg) translateY(48vh) translateX(-1.6vw);
   }
   82% {
-    transform: rotate(0.9deg) scaleY(0.98) translateY(82vh) translateX(0.9vw);
+    transform: perspective(900px) rotateX(1.6deg) rotateZ(0.9deg) scaleY(0.98)
+      translateY(82vh) translateX(0.9vw);
   }
   100% {
-    transform: rotate(-0.5deg) translateY(130vh);
+    transform: perspective(900px) rotateZ(-0.5deg) translateY(130vh);
+  }
+}
+
+@keyframes ide-cloth-shape {
+  0%,
+  9% {
+    clip-path: polygon(
+      0% 0%, 25% 0%, 50% 0%, 75% 0%, 100% 0%,
+      100% 25%, 100% 50%, 100% 75%, 100% 100%,
+      75% 100%, 50% 100%, 25% 100%, 0% 100%,
+      0% 75%, 0% 50%, 0% 25%
+    );
+  }
+  18% {
+    clip-path: polygon(
+      0% 0%, 25% 0.2%, 50% 0.8%, 75% 0.2%, 100% 0%,
+      99.8% 25%, 100% 50%, 99.4% 75%, 99.2% 99.2%,
+      75% 100.8%, 50% 98.9%, 25% 101%, 0.8% 99.3%,
+      0.3% 75%, 0% 50%, 0.2% 25%
+    );
+  }
+  35% {
+    clip-path: polygon(
+      0% 0%, 25% 0.5%, 50% 1.4%, 75% 0.6%, 100% 0.2%,
+      99.2% 25%, 100.8% 50%, 98.9% 75%, 98.2% 98.5%,
+      74% 101.5%, 51% 97.8%, 24% 102.5%, 1.5% 98.8%,
+      0.7% 75%, 0% 50%, 0.5% 25%
+    );
+  }
+  52% {
+    clip-path: polygon(
+      0% 0%, 24% 0.8%, 50% 2%, 76% 0.5%, 100% 0.6%,
+      98.7% 25%, 101.2% 49%, 98% 74%, 97.2% 97.8%,
+      76% 102.6%, 49% 96.8%, 23% 103.2%, 2% 98%,
+      1.2% 74%, 0% 50%, 0.8% 25%
+    );
+  }
+  72% {
+    clip-path: polygon(
+      0% 0%, 25% 0.4%, 50% 2.6%, 75% 1%, 100% 0.8%,
+      98% 24%, 102% 50%, 97.2% 76%, 96% 97%,
+      77% 103%, 48% 96%, 24% 104%, 2.5% 97.5%,
+      1.5% 75%, 0% 50%, 1% 25%
+    );
+  }
+  100% {
+    clip-path: polygon(
+      0% 0%, 25% 0.8%, 50% 3%, 75% 1.2%, 100% 1%,
+      97.8% 24%, 102.4% 50%, 96.8% 76%, 95.8% 96.8%,
+      77% 103.4%, 48% 95.8%, 24% 104.4%, 2.8% 97.2%,
+      1.8% 75%, 0% 50%, 1.2% 25%
+    );
+  }
+}
+
+@keyframes ide-cloth-folds {
+  0% {
+    opacity: 0;
+    background-position: 50% 0%;
+  }
+  14% {
+    opacity: 0.34;
+  }
+  42% {
+    opacity: 0.52;
+    background-position: 22% 38%;
+  }
+  72% {
+    opacity: 0.42;
+    background-position: 78% 72%;
+  }
+  100% {
+    opacity: 0.12;
+    background-position: 50% 100%;
   }
 }
 

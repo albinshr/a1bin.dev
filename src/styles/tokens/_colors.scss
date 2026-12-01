@@ -27,6 +27,8 @@ $dark: (
   "select-text": #161618,
   "border": #323238,
   "caret": #f4f4f6,
+  "fold-light": #f4f4f6,
+  "fold-shade": #000000,
 );
 
 $light: (
@@ -44,4 +46,6 @@ $light: (
   "select-text": #f4f4f6,
   "border": #d2d2d7,
   "caret": #1d1d1f,
+  "fold-light": #ffffff,
+  "fold-shade": #1d1d1f,
 );

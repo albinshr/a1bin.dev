@@ -348,6 +348,33 @@ export default function App() {
 
   return (
     <>
+      <svg className="svg-defs" aria-hidden="true" focusable="false">
+        <defs>
+          <filter
+            id="ide-cloth-warp"
+            x="-8%"
+            y="-8%"
+            width="116%"
+            height="116%"
+            colorInterpolationFilters="sRGB"
+          >
+            <feTurbulence
+              type="fractalNoise"
+              baseFrequency="0.009 0.024"
+              numOctaves="2"
+              seed="7"
+              result="warp"
+            />
+            <feDisplacementMap
+              in="SourceGraphic"
+              in2="warp"
+              scale="10"
+              xChannelSelector="R"
+              yChannelSelector="G"
+            />
+          </filter>
+        </defs>
+      </svg>
       <div
         className={ideClass}
         style={
