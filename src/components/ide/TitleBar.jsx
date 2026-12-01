@@ -1,17 +1,25 @@
 import { SITE } from "../../content/site.js";
 
-// macOS-style title bar: traffic lights, domain. Only the red dot is
-// real — it "closes the window" (drops the IDE like a curtain).
+// macOS-style title bar: traffic lights, domain. The red dot links to X;
+// the yellow dot drops the IDE like a curtain.
 export default function TitleBar({ onClose }) {
+  const xUrl = SITE.socials.find((s) => s.name === "x")?.url;
+
   return (
     <header className="titlebar">
       <div className="titlebar__lights">
-        <button
+        <a
           className="titlebar__dot titlebar__dot--close"
-          onClick={onClose}
-          aria-label="close window"
+          href={xUrl}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="open x profile"
         />
-        <span className="titlebar__dot titlebar__dot--min" aria-hidden="true" />
+        <button
+          className="titlebar__dot titlebar__dot--min"
+          onClick={onClose}
+          aria-label="minimize window"
+        />
         <span className="titlebar__dot titlebar__dot--max" aria-hidden="true" />
       </div>
       <span className="titlebar__title">{SITE.domain}</span>

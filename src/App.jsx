@@ -118,7 +118,7 @@ export default function App() {
   const [termOpen, setTermOpen] = useState(() => !startsMobile());
   // Mobile has no explorer column — the icon toggles a drawer instead.
   const [explorerOpen, setExplorerOpen] = useState(false);
-  // Red title-bar dot drops the whole IDE like a curtain (Zelda egg).
+  // Yellow title-bar dot drops the whole IDE like a curtain (Zelda egg).
   const [curtains, setCurtains] = useState(false);
   // `gone` = drop animation finished → display:none so the panel can't
   // be scrolled/dragged back into view (it's parked off-screen).

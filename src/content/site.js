@@ -176,7 +176,7 @@ export const SITE = {
   chatTitle: "chat",
   emptyEditor: "no files open",
 
-  // Zelda easter egg — the title bar's red "close" dot drops the whole
+  // Zelda easter egg — the title bar's yellow minimize dot drops the whole
   // IDE like a curtain and reveals this behind it. "this" is the sword:
   // a link to Resume.pdf. `alt` is the mailto second line.
   curtain: {

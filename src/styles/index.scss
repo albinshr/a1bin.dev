@@ -71,10 +71,10 @@ body {
   position: relative;
   z-index: 1;
 
-  // Cloth drop: hangs from the corner the red button "tore" — the free
+  // Cloth drop: hangs from the corner the yellow button "tore" — the free
   // edge sags, then the fall rocks side to side like fabric fluttering.
   &--drop {
-    transform-origin: 16px 0;
+    transform-origin: 32px 0;
     animation:
       ide-drop 1.5s cubic-bezier(0.4, 0.04, 0.62, 0.5) forwards,
       ide-cloth-shape 1.5s linear forwards;
@@ -360,15 +360,18 @@ body {
     height: 11px;
     border-radius: 50%;
 
-    &--close {
+    &--close,
+    &--min {
       padding: 0;
       border: 0;
-      background: #ff5f57;
       cursor: pointer;
 
       &:hover {
         filter: brightness(1.15);
       }
+    }
+    &--close {
+      background: #ff5f57;
     }
     &--min {
       background: #febc2e;
